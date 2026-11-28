@@ -17,7 +17,7 @@ from agents_webhook.normalize import NormalizedEvent
 pytestmark = pytest.mark.critical
 
 BIG = 1000
-# The retired unit word (design D2), split so the nomenclature guard does not flag it.
+# The retired unit word (design D2), split so it does not appear verbatim.
 RETIRED_UNIT = "clu" + "ster"
 
 

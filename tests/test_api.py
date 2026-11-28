@@ -28,7 +28,7 @@ from .test_worker import ev
 PW_A, PW_B, PW_C = (secrets.token_urlsafe(24) for _ in range(3))
 
 P = "/webhooks/api/v1"
-# The retired unit word (design D2), split so the nomenclature guard does not flag it.
+# The retired unit word (design D2), split so it does not appear verbatim.
 RETIRED_UNIT = "clu" + "ster"
 
 

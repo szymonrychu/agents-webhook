@@ -197,7 +197,7 @@ mise run install     # uv sync
 mise run test        # unit tests
 mise run lint        # ruff check and format check
 mise run fmt         # format and autofix
-mise run test:chart  # chart tests
+mise run test:critical  # critical tests only
 mise run lint:chart  # helm lint
 mise run test:e2e    # end-to-end tests
 ```
