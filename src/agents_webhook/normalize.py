@@ -160,7 +160,7 @@ def _became_ready(change: Any) -> bool:
     return isinstance(change, dict) and bool(change.get("previous")) and not change.get("current")
 
 
-def _gitlab(
+def _gitlab(  # noqa: C901
     endpoint_type: str, headers: Mapping[str, str], payload: dict[str, Any]
 ) -> NormalizedEvent:
     want_mr = endpoint_type == "gitlab-mr"

@@ -131,7 +131,7 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
-def create_ingest_app(
+def create_ingest_app(  # noqa: C901, PLR0915
     settings: WebhookSettings, pool: AsyncConnectionPool, box: SecretBox
 ) -> FastAPI:
     limiter = FailureLimiter(settings.auth_failures_per_minute)
@@ -196,7 +196,7 @@ def create_ingest_app(
             return _error(401, "unauthorized", {"WWW-Authenticate": REALM})
         return await _deliver(endpoint, request, client, raw)
 
-    async def _deliver(
+    async def _deliver(  # noqa: C901, PLR0911
         endpoint: Endpoint, request: Request, client: str, raw: bytes | None
     ) -> Response:
         if raw is None:

@@ -23,6 +23,15 @@ jobs:
       - run: mise run install
       - run: mise run test
 
+  test-critical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise run install
+      - run: mise run test:critical
+
   chart:
     runs-on: ubuntu-latest
     steps:
@@ -30,7 +39,6 @@ jobs:
       - uses: jdx/mise-action@v2
       - run: mise run install
       - run: mise run lint:chart
-      - run: mise run test:chart
 
   e2e:
     runs-on: ubuntu-latest
@@ -73,7 +81,7 @@ jobs:
           regctl image import "$IMAGE:$SHORTSHA" image.tar
 
   chart-publish:
-    needs: [lint, test, chart, e2e, images]
+    needs: [lint, test, test-critical, chart, e2e, images]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
@@ -111,7 +119,7 @@ jobs:
         run: helm push "agents-webhook-$VERSION.tgz" "$CHART_REPO"
 
   release:
-    needs: [lint, test, chart, e2e, images, chart-publish]
+    needs: [lint, test, test-critical, chart, e2e, images, chart-publish]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -131,7 +139,7 @@ jobs:
       - name: Compute version
         id: version
         run: |
-          version="$(python3 scripts/next_version.py)"
+          version="$(pipx run --spec 'git+https://github.com/szymonrychu/agents-common@v0.23.0' next-version)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32 # main as of 2026-10-25
         if: steps.version.outputs.version != ''

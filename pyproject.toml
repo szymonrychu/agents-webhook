@@ -37,7 +37,14 @@ packages = ["src/agents_webhook"]
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]
 asyncio_mode = "auto"
-addopts = "-q"
+addopts = "-q --strict-markers"
+markers = [
+    "unit: fast tests without external services",
+    "integration: tests that need a real Postgres or other service",
+    "e2e: end-to-end tests that run the real service processes",
+    "live: tests that need live external systems",
+    "critical: guards user-visible flows, data integrity and security (fast lane)",
+]
 
 [tool.ruff]
 line-length = 100
@@ -45,3 +52,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+extend-select = ["C90", "PLR0911", "PLR0912", "PLR0915", "RET", "ERA"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10

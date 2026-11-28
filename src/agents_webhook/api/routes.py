@@ -49,7 +49,7 @@ def _invalid(message: str) -> ApiError:
     return ApiError(422, "invalid_request", message)
 
 
-def build_router(
+def build_router(  # noqa: C901, PLR0915
     settings: WebhookSettings,
     pool: AsyncConnectionPool,
     client: OrchestratorClient,

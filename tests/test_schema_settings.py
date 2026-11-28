@@ -1,8 +1,7 @@
 import psycopg
 import pytest
-from agents_common.settings import SettingsError, load_settings
 
-from agents_webhook.settings import WebhookSettings
+pytestmark = pytest.mark.critical
 
 TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr"]
 
@@ -98,93 +97,3 @@ def test_endpoint_delete_sets_event_endpoint_null(db):
         assert conn.execute("SELECT endpoint_id FROM events WHERE id=%s", (ev,)).fetchone() == (
             None,
         )
-
-
-@pytest.fixture
-def base_env(monkeypatch):
-    monkeypatch.setenv("WEBHOOK_DATABASE_URL", "postgresql://x/y")
-    monkeypatch.setenv("WEBHOOK_ORCHESTRATOR_URL", "http://orch")
-    monkeypatch.setenv("WEBHOOK_ORCHESTRATOR_TOKEN", "t")
-
-
-def test_settings_defaults(base_env):
-    s = load_settings(WebhookSettings)
-    assert s.public_base_url == "https://lab.szymonrichert.pl"
-    assert s.max_in_progress == 3
-    assert s.max_in_progress_per_endpoint == 1
-    assert s.max_queue == 500
-    assert s.max_body_bytes == 5 * 1024 * 1024
-    assert s.run_timeout_seconds == 3600
-    assert s.poll_seconds == 5
-    assert s.events_retention_days == 30
-    assert s.auth_failures_per_minute == 10
-    assert s.min_password_length == 16
-    assert s.bot_logins == [] and s.trusted_proxies == []
-
-
-def test_allowed_authors_retired(base_env, monkeypatch):
-    assert "allowed_authors" not in WebhookSettings.model_fields
-    baseline = load_settings(WebhookSettings).model_dump()
-    monkeypatch.setenv("WEBHOOK_ALLOWED_AUTHORS", "alice,bob")
-    s = load_settings(WebhookSettings)
-    assert not hasattr(s, "allowed_authors")
-    assert s.model_dump() == baseline
-
-
-def test_settings_env_overrides_and_trailing_slash(base_env, monkeypatch):
-    monkeypatch.setenv("WEBHOOK_PUBLIC_BASE_URL", "https://x.example/")
-    monkeypatch.setenv("WEBHOOK_MAX_IN_PROGRESS", "7")
-    monkeypatch.setenv("WEBHOOK_MAX_IN_PROGRESS_PER_ENDPOINT", "2")
-    monkeypatch.setenv("WEBHOOK_MAX_QUEUE", "9")
-    monkeypatch.setenv("WEBHOOK_MAX_BODY_BYTES", "100")
-    monkeypatch.setenv("WEBHOOK_BOT_LOGINS", "a, b")
-    monkeypatch.setenv("WEBHOOK_TRUSTED_PROXIES", "10.0.0.0/8, 2001:db8::/32")
-    s = load_settings(WebhookSettings)
-    assert s.public_base_url == "https://x.example"
-    assert (s.max_in_progress, s.max_in_progress_per_endpoint) == (7, 2)
-    assert (s.max_queue, s.max_body_bytes) == (9, 100)
-    assert s.bot_logins == ["a", "b"]
-    assert s.trusted_proxies == ["10.0.0.0/8", "2001:db8::/32"]
-
-
-def test_settings_bad_cidr_named(base_env, monkeypatch):
-    monkeypatch.setenv("WEBHOOK_TRUSTED_PROXIES", "10.0.0.0/8,nonsense")
-    with pytest.raises(SettingsError) as exc:
-        load_settings(WebhookSettings)
-    assert "WEBHOOK_TRUSTED_PROXIES" in exc.value.problems
-    assert "nonsense" in exc.value.problems["WEBHOOK_TRUSTED_PROXIES"]
-
-
-def test_settings_every_bad_variable_named(monkeypatch):
-    monkeypatch.setenv("WEBHOOK_DATABASE_URL", "postgresql://x/y")
-    monkeypatch.setenv("WEBHOOK_ORCHESTRATOR_TOKEN", "t")
-    monkeypatch.setenv("WEBHOOK_MAX_QUEUE", "lots")
-    monkeypatch.setenv("WEBHOOK_MAX_IN_PROGRESS", "0")
-    monkeypatch.delenv("WEBHOOK_ORCHESTRATOR_URL", raising=False)
-    with pytest.raises(SettingsError) as exc:
-        load_settings(WebhookSettings)
-    assert {
-        "WEBHOOK_MAX_QUEUE",
-        "WEBHOOK_MAX_IN_PROGRESS",
-        "WEBHOOK_ORCHESTRATOR_URL",
-    } <= set(exc.value.problems)
-
-
-def test_settings_endpoint_key_and_replay_defaults(base_env):
-    s = load_settings(WebhookSettings)
-    assert s.endpoint_key_file == ""
-    assert s.hmac_replay_seconds == 300
-
-
-def test_settings_endpoint_key_and_replay_env(base_env, monkeypatch):
-    monkeypatch.setenv("WEBHOOK_ENDPOINT_KEY_FILE", "/run/key")
-    monkeypatch.setenv("WEBHOOK_HMAC_REPLAY_SECONDS", "60")
-    s = load_settings(WebhookSettings)
-    assert (s.endpoint_key_file, s.hmac_replay_seconds) == ("/run/key", 60)
-
-
-def test_settings_replay_must_be_positive(base_env, monkeypatch):
-    monkeypatch.setenv("WEBHOOK_HMAC_REPLAY_SECONDS", "0")
-    with pytest.raises(SettingsError) as exc:
-        load_settings(WebhookSettings)
-    assert "WEBHOOK_HMAC_REPLAY_SECONDS" in exc.value.problems

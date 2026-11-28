@@ -12,6 +12,8 @@ import pytest
 from .. import payloads as p
 from .conftest import Stack, basic, wait_for
 
+pytestmark = pytest.mark.e2e
+
 MIB = 1024 * 1024
 PR = (p.gh_headers("pull_request"), p.gh_pull_request())
 # One event of each endpoint type, and a valid event that belongs to another type.

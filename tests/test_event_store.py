@@ -14,8 +14,10 @@ from agents_webhook.db import endpoints, events
 from agents_webhook.db.endpoints import EndpointIn
 from agents_webhook.normalize import NormalizedEvent
 
+pytestmark = pytest.mark.critical
+
 BIG = 1000
-# The retired unit word (design D2), split so the nomenclature guard does not flag it.
+# The retired unit word (design D2), split so it does not appear verbatim.
 RETIRED_UNIT = "clu" + "ster"
 
 
@@ -246,7 +248,7 @@ async def test_record_retry_gives_up_after_three(conn, ep, monkeypatch):
 
     async def never_inserted(c, *args):
         attempts.append(1)
-        return None
+        return
 
     async def never_locked(c, endpoint_id, key):
         return None
