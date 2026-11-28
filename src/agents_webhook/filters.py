@@ -105,7 +105,7 @@ def _validate_value(endpoint_type: str, field: str, match: str, value: Any, path
             raise ValueError(f"{path}: not a valid RE2 pattern ({detail})") from None
 
 
-def _validate_rule(endpoint_type: str, rule: Any, path: str, budget: int) -> dict[str, Any]:
+def _validate_rule(endpoint_type: str, rule: Any, path: str, budget: int) -> dict[str, Any]:  # noqa: C901
     """`budget` is the number of values the endpoint may still add."""
     if not isinstance(rule, Mapping):
         raise ValueError(f"{path}: must be an object")

@@ -338,7 +338,7 @@ async def rotate(
         return Credentials(secret=secret)
 
 
-async def patch(
+async def patch(  # noqa: C901, PLR0912, PLR0915
     conn: psycopg.AsyncConnection,
     id: int,
     fields: Mapping[str, Any],
