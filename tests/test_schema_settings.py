@@ -1,6 +1,8 @@
 import psycopg
 import pytest
 
+pytestmark = pytest.mark.critical
+
 TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr"]
 
 

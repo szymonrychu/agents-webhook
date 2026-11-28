@@ -21,9 +21,9 @@ run = "uv run ruff check . && uv run ruff format --check ."
 description = "Format and autofix"
 run = "uv run ruff format . && uv run ruff check --fix ."
 
-[tasks."test:chart"]
-description = "Run the chart tests"
-run = "uv run pytest tests/test_chart_*.py -q"
+[tasks."test:critical"]
+description = "Run the critical fast lane"
+run = "uv run pytest -m critical"
 
 [tasks."lint:chart"]
 description = "Lint the helm chart"

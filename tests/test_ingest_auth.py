@@ -13,6 +13,8 @@ from agents_webhook.ingest import auth
 from agents_webhook.ingest.auth import AuthRequest
 from agents_webhook.secrets_box import KEY_BYTES, SecretBox
 
+pytestmark = pytest.mark.critical
+
 NOW = 1_800_000_000.0
 BOX = SecretBox(secrets.token_bytes(KEY_BYTES))
 

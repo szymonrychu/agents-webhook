@@ -20,6 +20,8 @@ from agents_webhook.normalize import NormalizedEvent
 from agents_webhook.schedule_client import ScheduleUnavailable
 from agents_webhook.settings import WebhookSettings
 
+pytestmark = pytest.mark.critical
+
 PAYLOAD = {"pull_request": {"number": 1}, "x": "from-payload"}
 
 
