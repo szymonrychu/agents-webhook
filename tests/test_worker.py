@@ -484,6 +484,23 @@ async def test_usage_quota_refusal_holds_the_event_until_the_window_resets(
     assert "usage_quota seven_day 91% >= 80%" in held[0]
 
 
+@pytest.mark.parametrize("code", ["usage_quota", "usage_soft_quota"])
+async def test_usage_refusal_holds_event(code, conn, fake, make_endpoint, make_worker, caplog):
+    ep = await make_endpoint()
+    id = await rec(conn, ep)
+    resets = datetime.now(UTC) + timedelta(hours=2)
+    fake.refuse_usage(resets, metric="seven_day", percent=85.0, limit=80, code=code)
+    caplog.set_level(logging.INFO, logger="agents_webhook.worker")
+
+    await make_worker().tick()
+
+    r = await row(conn, id)
+    assert (r.status, r.reason) == ("new", None)
+    assert near(r.not_before, resets + timedelta(seconds=60))
+    assert fake.sessions == {}
+    assert any(f"event {id} held until" in m and f"{code} seven_day" in m for m in caplog.messages)
+
+
 async def test_held_event_is_not_claimed_until_not_before_passes_then_dispatched(
     conn, fake, make_endpoint, make_worker
 ):
