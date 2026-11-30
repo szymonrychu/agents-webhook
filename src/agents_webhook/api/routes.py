@@ -173,27 +173,35 @@ def build_router(  # noqa: C901, PLR0915
         return issued(endpoint, creds)
 
     async def check_patched_overrides(id: int, fields: dict[str, Any]) -> None:
-        """Re-check the overrides the patch leaves in place: the new ones as written now, or the
-        stored ones (and their writer) against a changed preset. Sets `overrides_by`."""
+        """Re-check what the patch changes: new overrides as written now (setting
+        `overrides_by`), or the stored ones (and their writer) against a changed preset.
+        Overrides equal to the stored ones are left alone, so the stored writer stays and an
+        unrelated edit works after the preset tightened."""
+        async with pool.connection() as conn:
+            current = await endpoints.get(conn, id)
+        if current is None:
+            return
         if "overrides" in fields:
             given = fields["overrides"]
             fields["overrides"] = given.stored() if given else None
-            if fields["overrides"] is not None:
+            if fields["overrides"] == current.overrides:
+                del fields["overrides"]
+            elif fields["overrides"] is not None:
                 fields["overrides_by"] = written_by
-                async with pool.connection() as conn:
-                    current = await endpoints.get(conn, id)
-                preset_id = fields.get("preset_id") or (current.preset_id if current else None)
-                if preset_id is not None:
-                    await check_overrides(preset_id, fields["overrides"], written_by)
-        elif fields.get("preset_id") is not None:
-            async with pool.connection() as conn:
-                current = await endpoints.get(conn, id)
-            if current is not None and current.overrides and current.overrides_by:
                 await check_overrides(
-                    fields["preset_id"],
-                    current.overrides,
-                    "agent" if current.overrides_by == "agent" else "user",
+                    fields.get("preset_id") or current.preset_id, fields["overrides"], written_by
                 )
+                return
+        if (
+            "overrides" not in fields
+            and fields.get("preset_id") is not None
+            and current.overrides_by is not None
+        ):
+            await check_overrides(
+                fields["preset_id"],
+                current.overrides,
+                "agent" if current.overrides_by == "agent" else "user",
+            )
 
     @router.patch("/endpoints/{id}", response_model=schemas.EndpointCreated)
     async def patch_endpoint(

@@ -68,14 +68,18 @@ class SessionOverrides(BaseModel):
     max_replicas: int | None = Field(default=None, ge=1)
     start_prompt: str | None = None
     start_prompt_append: str | None = None
-    model: str | None = None
-    effort: str | None = None
+    model: str | None = Field(default=None, min_length=1)
+    effort: str | None = Field(default=None, min_length=1)
     usage_quota: UsageQuota | None = None
     resources: Resources | None = None
 
     def stored(self) -> dict[str, Any] | None:
-        """The keys that are set; None when nothing is (an empty object is no overrides)."""
-        return self.model_dump(exclude_none=True) or None
+        """The keys that are set, with empty nested objects (usage_quota with no limit,
+        resources with no request or limit) dropped; None when nothing is left."""
+        dumped = self.model_dump(exclude_none=True)
+        if "resources" in dumped:
+            dumped["resources"] = {k: v for k, v in dumped["resources"].items() if v}
+        return {k: v for k, v in dumped.items() if v != {}} or None
 
 
 class EndpointIn(BaseModel):

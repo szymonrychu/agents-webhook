@@ -1607,6 +1607,7 @@
           "effort": {
             "anyOf": [
               {
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -1630,6 +1631,7 @@
           "model": {
             "anyOf": [
               {
+                "minLength": 1,
                 "type": "string"
               },
               {

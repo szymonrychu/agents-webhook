@@ -160,6 +160,26 @@ async def test_patch_keeps_clears_and_flips_the_writer_with_the_last_writer(
         assert (cleared["overrides"], cleared["overrides_by"]) == (None, None)
 
 
+async def test_unchanged_overrides_keep_their_writer_and_skip_the_check(user, agent, preset, fake):
+    id = (await create(user, preset, overrides={"model": "opus"})).json()["id"]
+    fake.override_checks.clear()
+    fake.refuse_overrides(403, "override_not_tighter", [])  # the preset tightened since
+    same = await agent.patch(
+        f"{P}/endpoints/{id}", json={"overrides": {"model": "opus"}}, headers=AGENT
+    )
+    assert same.status_code == 200
+    assert (same.json()["overrides"], same.json()["overrides_by"]) == ({"model": "opus"}, "user")
+    assert fake.override_checks == []
+
+
+async def test_nested_empties_normalise_away_and_empty_model_is_refused(user, preset, fake):
+    empty = {"usage_quota": {}, "resources": {"requests": {}, "limits": {}}}
+    body = (await create(user, preset, overrides=empty)).json()
+    assert (body["overrides"], body["overrides_by"]) == (None, None)
+    assert fake.override_checks == []
+    assert (await create(user, preset, overrides={"model": ""})).status_code == 422
+
+
 async def test_patch_to_a_new_preset_rechecks_the_stored_overrides_as_their_writer(
     agent, preset, fake
 ):
