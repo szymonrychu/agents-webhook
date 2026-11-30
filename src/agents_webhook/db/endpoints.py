@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 from psycopg.rows import class_row
@@ -29,6 +29,7 @@ HMAC_ALGORITHMS = ("sha256",)
 HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}")
 PREFIX_MAX = 32
 CHAIN_MAX_TARGETS = 10
+WRITERS = ("user", "agent")
 PATCHABLE = (
     "then_schedule_ids",
     "preset_id",
@@ -41,12 +42,15 @@ PATCHABLE = (
     "hmac_prefix",
     "hmac_timestamp_header",
     "username",
+    "overrides",
+    "overrides_by",
 )
 
 _COLUMNS = (
     "id, suffix, type, preset_id, prompt_template, username, created_at, "
     "credentials_rotated_at, filters, auth_mode, auth_header, hmac_algorithm, hmac_prefix, "
-    "hmac_timestamp_header, updated_at, secret_ct IS NOT NULL AS has_secret, then_schedule_ids"
+    "hmac_timestamp_header, updated_at, secret_ct IS NOT NULL AS has_secret, then_schedule_ids, "
+    "overrides, overrides_by"
 )
 
 
@@ -69,6 +73,8 @@ class Endpoint:
     updated_at: datetime
     has_secret: bool
     then_schedule_ids: list[uuid.UUID] = field(default_factory=list)
+    overrides: dict[str, Any] | None = None
+    overrides_by: Literal["user", "agent"] | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,8 @@ class EndpointIn:
     hmac_prefix: str | None = None
     hmac_timestamp_header: str | None = None
     then_schedule_ids: list[uuid.UUID] = field(default_factory=list)
+    overrides: dict[str, Any] | None = None
+    overrides_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,12 +126,24 @@ class _Auth:
     timestamp_header: str | None = None
 
 
+class Stale(Exception):
+    """The endpoint's preset or overrides changed since the caller checked them."""
+
+
 class SuffixTaken(Exception):
     """Another endpoint already has this suffix."""
 
     def __init__(self, suffix: str) -> None:
         super().__init__(f"suffix: already taken: {suffix!r}")
         self.suffix = suffix
+
+
+def _check_fresh(current: Endpoint, expect: Endpoint | None) -> None:
+    if expect is not None and (
+        (current.preset_id, current.overrides, current.overrides_by)
+        != (expect.preset_id, expect.overrides, expect.overrides_by)
+    ):
+        raise Stale
 
 
 def _check_suffix(suffix: str) -> str:
@@ -245,6 +265,9 @@ async def create(
         raise ValueError("preset_id: required")
     canonical = filters.EMPTY if data.filters is None else filters.validate(data.type, data.filters)
     targets = check_targets(data.then_schedule_ids)
+    overrides = data.overrides or None  # an empty object is no overrides
+    if overrides is not None and data.overrides_by not in WRITERS:
+        raise ValueError("overrides_by: must be user or agent")
     suffix = credentials.generate_suffix() if data.suffix is None else _check_suffix(data.suffix)
     auth = _auth_config(
         data.auth_mode,
@@ -270,8 +293,9 @@ async def create(
             await cur.execute(
                 "INSERT INTO endpoints (id, suffix, type, preset_id, prompt_template, username, "
                 "password_hash, filters, auth_mode, auth_header, hmac_algorithm, hmac_prefix, "
-                "hmac_timestamp_header, secret_ct, secret_kid, then_schedule_ids) "
-                f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "hmac_timestamp_header, secret_ct, secret_kid, then_schedule_ids, overrides, "
+                "overrides_by) "
+                f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 f"RETURNING {_COLUMNS}",
                 (
                     endpoint_id,
@@ -290,6 +314,8 @@ async def create(
                     secret_ct,
                     kid,
                     targets,
+                    None if overrides is None else Jsonb(overrides),
+                    None if overrides is None else data.overrides_by,
                 ),
             )
             endpoint = await cur.fetchone()
@@ -345,13 +371,16 @@ async def patch(  # noqa: C901, PLR0912, PLR0915
     *,
     min_password_length: int,
     box: SecretBox,
+    expect: Endpoint | None = None,
 ) -> Patched | None:
     """Change the given fields of an endpoint in one transaction; None if it does not exist.
 
     `fields` holds only what the caller sent (None clears a nullable field). `type` and any
     secret are not editable (ValueError). Changing `auth_mode` starts that mode's config from
     the given fields alone and issues new credentials, returned in `Patched.credentials`;
-    without a mode change the credentials are untouched. Raises ValueError or SuffixTaken.
+    without a mode change the credentials are untouched. `expect` is the row the caller
+    checked its overrides against: Stale when its preset or overrides changed since. Raises
+    ValueError, SuffixTaken or Stale.
     """
     for name in fields:
         if name not in PATCHABLE:
@@ -368,11 +397,18 @@ async def patch(  # noqa: C901, PLR0912, PLR0915
             current = await cur.fetchone()
             if current is None:
                 return None
+            _check_fresh(current, expect)
             sets: dict[str, Any] = {}
             creds: Credentials | None = None
             for name in ("preset_id", "prompt_template"):
                 if name in fields:
                     sets[name] = fields[name]
+            if "overrides" in fields:
+                overrides = fields["overrides"] or None  # null or {} clears
+                if overrides is not None and fields.get("overrides_by") not in WRITERS:
+                    raise ValueError("overrides_by: must be user or agent")
+                sets["overrides"] = None if overrides is None else Jsonb(overrides)
+                sets["overrides_by"] = None if overrides is None else fields["overrides_by"]
             if "then_schedule_ids" in fields:
                 sets["then_schedule_ids"] = check_targets(fields["then_schedule_ids"])
             if "suffix" in fields:
@@ -447,18 +483,25 @@ async def clone(
     *,
     suffix: str | None = None,
     preset_id: str | None = None,
+    overrides_by: Literal["user", "agent"],
+    expect: Endpoint | None = None,
     min_password_length: int,
     box: SecretBox,
 ) -> tuple[Endpoint, Credentials] | None:
     """Copy an endpoint's configuration into a new endpoint; None if the source is missing.
 
     The copy gets a new id, a new random suffix (or `suffix`) and freshly generated
-    credentials; no hash, ciphertext or username is copied.
+    credentials; no hash, ciphertext or username is copied. The copy's overrides are stamped
+    with `overrides_by`, the caller who cloned them, never the source's writer. Stale when the
+    source's preset or overrides differ from `expect`.
     """
     async with conn.transaction():
-        source = await get(conn, id)
+        cur = conn.cursor(row_factory=class_row(Endpoint))
+        await cur.execute(f"SELECT {_COLUMNS} FROM endpoints WHERE id = %s FOR UPDATE", (id,))
+        source = await cur.fetchone()
         if source is None:
             return None
+        _check_fresh(source, expect)
         data = EndpointIn(
             type=source.type,
             preset_id=preset_id or source.preset_id,
@@ -471,6 +514,8 @@ async def clone(
             hmac_prefix=source.hmac_prefix,
             hmac_timestamp_header=source.hmac_timestamp_header,
             then_schedule_ids=list(source.then_schedule_ids),
+            overrides=source.overrides,
+            overrides_by=overrides_by,
         )
         return await create(conn, data, min_password_length=min_password_length, box=box)
 

@@ -4,8 +4,8 @@ requires-python = ">=3.12"
 
 [[package]]
 name = "agents-common"
-version = "0.24.0"
-source = { git = "https://github.com/szymonrychu/agents-common?rev=v0.24.0#ffc9853f625ea2f24e1b8a02d8bedc3a94a0dfc6" }
+version = "1.0.0"
+source = { git = "https://github.com/szymonrychu/agents-common?rev=v1.0.0#7fbf3037eb094ec5671431dd0fc00d9dc9db718c" }
 dependencies = [
     { name = "httpx" },
     { name = "jinja2" },
@@ -44,7 +44,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agents-common", git = "https://github.com/szymonrychu/agents-common?rev=v0.24.0" },
+    { name = "agents-common", git = "https://github.com/szymonrychu/agents-common?rev=v1.0.0" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "fastapi" },
     { name = "google-re2", specifier = ">=1.1.20251105" },
@@ -54,7 +54,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agents-common", extras = ["testing"], git = "https://github.com/szymonrychu/agents-common?rev=v0.24.0" },
+    { name = "agents-common", extras = ["testing"], git = "https://github.com/szymonrychu/agents-common?rev=v1.0.0" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },

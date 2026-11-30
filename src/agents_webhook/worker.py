@@ -49,10 +49,12 @@ from typing import TYPE_CHECKING
 from agents_common import runs
 from agents_common.db import listen, transition
 from agents_common.orchestrator import (
+    Entrypoint,
     NotFound,
     OrchestratorClient,
     OrchestratorError,
     OrchestratorUnavailable,
+    OverridesRefused,
     UsageQuotaRefused,
 )
 from agents_common.runtime import advisory_singleton
@@ -166,6 +168,7 @@ class Worker:
         # not be read (their claimed rows are held and released at the end of the tick).
         self._reuse: set[int] = set()
         self._skip: set[int] = set()
+        self._entrypoints: dict[int, Entrypoint] = {}
 
     async def tick(self) -> None:
         await self._read_presets()
@@ -293,11 +296,21 @@ class Worker:
             return
         try:
             await runs.dispatch(
-                self.client, store, run_ref(event), text, runs.marker(RUN_KIND, event.id)
+                self.client,
+                store,
+                run_ref(event),
+                text,
+                runs.marker(RUN_KIND, event.id),
+                # only a new session takes the overrides; a resumed one already has its session
+                entrypoint=self._entrypoints.get(event.endpoint_id)
+                if event.session_id is None
+                else None,
             )
         except OrchestratorUnavailable as exc:
             self._unavailable(("event", event.id), exc)
         except NotFound as exc:  # dispatch already failed the row
+            log.warning("event %s: failed: %s", event.id, exc)
+        except OverridesRefused as exc:  # dispatch already failed the row; never retried
             log.warning("event %s: failed: %s", event.id, exc)
         except UsageQuotaRefused as exc:
             await self._hold(event, exc)
@@ -427,8 +440,18 @@ class Worker:
 
     async def _read_presets(self) -> None:
         """Read each preset of the endpoints with `new` rows once: which opt in to reuse, and
-        which could not be read (orchestrator unavailable)."""
+        which could not be read (orchestrator unavailable). Also read the endpoints' overrides
+        once: this view serves both the reuse exclusion (an endpoint with overrides never
+        reuses a running agent) and the entrypoint of a new session, so they cannot disagree."""
         self._reuse, self._skip = set(), set()
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id, overrides, overrides_by FROM endpoints WHERE overrides IS NOT NULL"
+            )
+            self._entrypoints = {
+                id: Entrypoint("webhook", str(id), overrides, by)
+                for id, overrides, by in await cur.fetchall()
+            }
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 "SELECT DISTINCT ep.id, ep.preset_id FROM events e "
@@ -446,7 +469,7 @@ class Worker:
                 log.info("endpoint %s: preset %s: %s", endpoint_id, preset_id, exc)
                 continue
             self._unavailable_logged.pop(("endpoint", endpoint_id), None)
-            if preset.reuse_running_agent:
+            if preset.reuse_running_agent and endpoint_id not in self._entrypoints:
                 self._reuse.add(endpoint_id)
 
     # --- shared -----------------------------------------------------------------------------

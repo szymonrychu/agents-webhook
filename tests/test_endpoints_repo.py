@@ -948,7 +948,9 @@ async def test_clone_copies_config_not_credentials(conn, mode):
         filters={"deny": [{"field": "author", "values": ["b"]}]},
         **kw,
     )
-    clone, creds = await endpoints.clone(conn, src.id, min_password_length=MIN, box=BOX)
+    clone, creds = await endpoints.clone(
+        conn, src.id, overrides_by="user", min_password_length=MIN, box=BOX
+    )
     assert clone.id != src.id and clone.suffix != src.suffix and len(clone.suffix) == 32
     assert (clone.type, clone.preset_id, clone.prompt_template) == (src.type, "p", "tpl")
     assert clone.filters == src.filters
@@ -974,12 +976,23 @@ async def test_clone_copies_config_not_credentials(conn, mode):
 async def test_clone_overrides_and_errors(conn):
     src, _ = await _make(conn, "bearer", suffix="orig")
     clone, _ = await endpoints.clone(
-        conn, src.id, suffix="copy", preset_id="other", min_password_length=MIN, box=BOX
+        conn,
+        src.id,
+        suffix="copy",
+        preset_id="other",
+        overrides_by="user",
+        min_password_length=MIN,
+        box=BOX,
     )
     assert (clone.suffix, clone.preset_id) == ("copy", "other")
     with pytest.raises(SuffixTaken):
-        await endpoints.clone(conn, src.id, suffix="orig", min_password_length=MIN, box=BOX)
-    assert await endpoints.clone(conn, 9999, min_password_length=MIN, box=BOX) is None
+        await endpoints.clone(
+            conn, src.id, suffix="orig", overrides_by="user", min_password_length=MIN, box=BOX
+        )
+    assert (
+        await endpoints.clone(conn, 9999, overrides_by="user", min_password_length=MIN, box=BOX)
+        is None
+    )
     assert len(await endpoints.list_all(conn)) == 2
 
 
@@ -1041,5 +1054,7 @@ async def test_clone_copies_chain_targets(conn):
         min_password_length=MIN,
         box=BOX,
     )
-    cloned, _ = await endpoints.clone(conn, ep.id, min_password_length=MIN, box=BOX)
+    cloned, _ = await endpoints.clone(
+        conn, ep.id, overrides_by="user", min_password_length=MIN, box=BOX
+    )
     assert cloned.then_schedule_ids == [T1, T2]

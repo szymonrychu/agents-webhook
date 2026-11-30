@@ -802,7 +802,9 @@ def test_0008_adds_chain_columns_and_keeps_rows(empty_db, monkeypatch):
     with psycopg.connect(empty_db, autocommit=True) as c:
         id = c.execute(seed).fetchone()[0]
 
+    monkeypatch.setattr(migrate, "_NAME", re.compile(r"^000[1-8]_.+\.sql$"))
     assert migrate.run_migrations(empty_db, "agents_webhook") == ["0008_chain.sql"]
+    monkeypatch.undo()
 
     with psycopg.connect(empty_db, autocommit=True) as c:
         cols = dict(
