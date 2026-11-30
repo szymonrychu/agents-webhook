@@ -24,9 +24,10 @@ disappears under a first dispatch fails the row `session_not_found`. A fallback 
 fails records `reuse_fallback` in its reason. An update row still without a message after
 `run_timeout_seconds` (the orchestrator stayed unavailable) fails `timeout`.
 
-A session the orchestrator's usage gate refuses (409 `usage_quota`) is not a failure: the row
-goes back to `new` keeping its FIFO place, held (`not_before`) until the refused window resets
-plus a margin, and is claimed again only then.
+A session the orchestrator's usage gate refuses (409 `usage_quota`, the hard limit, or
+`usage_soft_quota`, the weekly soft limit) is not a failure: the row goes back to `new` keeping
+its FIFO place, held (`not_before`) until the refused window resets plus a margin, and is
+claimed again only then.
 
 An unavailable orchestrator leaves the row as it is for the next tick (logged once per row per
 minute); a 4xx on create or post fails the row with the error code. The service never deletes
@@ -317,9 +318,10 @@ class Worker:
         percent = "?" if exc.percent is None else f"{exc.percent:g}"
         limit = "?" if exc.limit is None else exc.limit
         log.info(
-            "event %s held until %s: usage_quota %s %s%% >= %s%%",
+            "event %s held until %s: %s %s %s%% >= %s%%",
             event.id,
             until.isoformat(timespec="seconds"),
+            exc.code,
             exc.metric or "?",
             percent,
             limit,
