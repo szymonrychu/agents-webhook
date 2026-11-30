@@ -3,13 +3,14 @@
 import asyncio
 import logging
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from agents_common.orchestrator import (
     NotFound,
     OrchestratorClient,
     OrchestratorError,
     OrchestratorUnavailable,
+    OverridesRefused,
 )
 from fastapi import APIRouter, Query, Response
 from psycopg_pool import AsyncConnectionPool
@@ -55,7 +56,10 @@ def build_router(  # noqa: C901, PLR0915
     client: OrchestratorClient,
     box: SecretBox,
     schedule: ScheduleClient | None = None,
+    written_by: Literal["user", "agent"] = "user",
 ) -> APIRouter:
+    """`written_by` is who the writes through this router are: the UI listener is a user, the
+    token-gated admin listener (reached only through the orchestrator relay) an agent."""
     router = APIRouter(prefix=PREFIX)
 
     def view(endpoint: Endpoint) -> dict[str, Any]:
@@ -77,22 +81,39 @@ def build_router(  # noqa: C901, PLR0915
         async with pool.connection() as conn:
             return [view(e) for e in await endpoints.list_all(conn)]
 
+    def unreachable(exc: Exception) -> ApiError:
+        """The API error for an orchestrator call that failed for a reason outside the request."""
+        if isinstance(exc, OrchestratorError) and exc.status in (401, 403):
+            log.error("api: orchestrator refused the service token (%s)", exc.status)
+            return ApiError(
+                502, "orchestrator_auth", "orchestrator rejected the service credentials"
+            )
+        log.warning("api: orchestrator unavailable (%s)", type(exc).__name__)
+        return ApiError(503, "orchestrator_unavailable", "orchestrator unavailable")
+
     async def check_preset(preset_id: str) -> None:
         try:
             await client.get_preset(preset_id)
         except NotFound as exc:
             raise ApiError(422, "unknown_preset", f"preset_id: unknown preset {preset_id}") from exc
-        except OrchestratorError as exc:
-            if exc.status in (401, 403):
-                log.error("api: orchestrator refused the service token (%s)", exc.status)
-                raise ApiError(
-                    502, "orchestrator_auth", "orchestrator rejected the service credentials"
-                ) from exc
-            log.warning("api: orchestrator unavailable (%s)", type(exc).__name__)
-            raise ApiError(503, "orchestrator_unavailable", "orchestrator unavailable") from exc
-        except OrchestratorUnavailable as exc:
-            log.warning("api: orchestrator unavailable (%s)", type(exc).__name__)
-            raise ApiError(503, "orchestrator_unavailable", "orchestrator unavailable") from exc
+        except (OrchestratorError, OrchestratorUnavailable) as exc:
+            raise unreachable(exc) from exc
+
+    async def check_overrides(
+        preset_id: str, overrides: dict[str, Any] | None, by: Literal["user", "agent"]
+    ) -> None:
+        """Fail at save what the orchestrator would refuse at create (its 422 or 403 code)."""
+        if not overrides:
+            return
+        try:
+            await client.check_overrides(preset_id, overrides, by)
+        except OverridesRefused as exc:
+            fields = f" ({', '.join(exc.fields)})" if exc.fields else ""
+            raise ApiError(exc.status, exc.code, f"overrides: {exc.message}{fields}") from exc
+        except NotFound as exc:
+            raise ApiError(422, "unknown_preset", f"preset_id: unknown preset {preset_id}") from exc
+        except (OrchestratorError, OrchestratorUnavailable) as exc:
+            raise unreachable(exc) from exc
 
     async def check_targets(ids: list[uuid.UUID]) -> None:
         """Every chain target must exist in agents-schedule; an empty list needs nothing."""
@@ -126,7 +147,13 @@ def build_router(  # noqa: C901, PLR0915
         check_template(body.prompt_template)
         await check_preset(body.preset_id)
         await check_targets(body.then_schedule_ids)
-        data = endpoints.EndpointIn(**body.model_dump())
+        overrides = body.overrides.stored() if body.overrides else None
+        await check_overrides(body.preset_id, overrides, written_by)
+        data = endpoints.EndpointIn(
+            **body.model_dump(exclude={"overrides"}),
+            overrides=overrides,
+            overrides_by=written_by if overrides else None,
+        )
         try:
             async with pool.connection() as conn:
                 endpoint, creds = await endpoints.create(
@@ -145,6 +172,29 @@ def build_router(  # noqa: C901, PLR0915
         )
         return issued(endpoint, creds)
 
+    async def check_patched_overrides(id: int, fields: dict[str, Any]) -> None:
+        """Re-check the overrides the patch leaves in place: the new ones as written now, or the
+        stored ones (and their writer) against a changed preset. Sets `overrides_by`."""
+        if "overrides" in fields:
+            given = fields["overrides"]
+            fields["overrides"] = given.stored() if given else None
+            if fields["overrides"] is not None:
+                fields["overrides_by"] = written_by
+                async with pool.connection() as conn:
+                    current = await endpoints.get(conn, id)
+                preset_id = fields.get("preset_id") or (current.preset_id if current else None)
+                if preset_id is not None:
+                    await check_overrides(preset_id, fields["overrides"], written_by)
+        elif fields.get("preset_id") is not None:
+            async with pool.connection() as conn:
+                current = await endpoints.get(conn, id)
+            if current is not None and current.overrides and current.overrides_by:
+                await check_overrides(
+                    fields["preset_id"],
+                    current.overrides,
+                    "agent" if current.overrides_by == "agent" else "user",
+                )
+
     @router.patch("/endpoints/{id}", response_model=schemas.EndpointCreated)
     async def patch_endpoint(
         id: int, body: schemas.EndpointPatch, response: Response
@@ -158,6 +208,7 @@ def build_router(  # noqa: C901, PLR0915
             await check_targets(fields["then_schedule_ids"])
         if fields.get("preset_id") is not None:
             await check_preset(fields["preset_id"])
+        await check_patched_overrides(id, fields)
         check_template(fields.get("prompt_template"))
         try:
             async with pool.connection() as conn:
@@ -187,6 +238,14 @@ def build_router(  # noqa: C901, PLR0915
         body = body or schemas.CloneIn()
         if body.preset_id is not None:
             await check_preset(body.preset_id)
+        async with pool.connection() as conn:
+            source = await endpoints.get(conn, id)
+        if source is not None and source.overrides and source.overrides_by:
+            await check_overrides(
+                body.preset_id or source.preset_id,
+                source.overrides,
+                "agent" if source.overrides_by == "agent" else "user",
+            )
         try:
             async with pool.connection() as conn:
                 cloned = await endpoints.clone(

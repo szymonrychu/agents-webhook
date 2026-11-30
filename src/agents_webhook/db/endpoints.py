@@ -29,6 +29,7 @@ HMAC_ALGORITHMS = ("sha256",)
 HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}")
 PREFIX_MAX = 32
 CHAIN_MAX_TARGETS = 10
+WRITERS = ("user", "agent")
 PATCHABLE = (
     "then_schedule_ids",
     "preset_id",
@@ -41,12 +42,15 @@ PATCHABLE = (
     "hmac_prefix",
     "hmac_timestamp_header",
     "username",
+    "overrides",
+    "overrides_by",
 )
 
 _COLUMNS = (
     "id, suffix, type, preset_id, prompt_template, username, created_at, "
     "credentials_rotated_at, filters, auth_mode, auth_header, hmac_algorithm, hmac_prefix, "
-    "hmac_timestamp_header, updated_at, secret_ct IS NOT NULL AS has_secret, then_schedule_ids"
+    "hmac_timestamp_header, updated_at, secret_ct IS NOT NULL AS has_secret, then_schedule_ids, "
+    "overrides, overrides_by"
 )
 
 
@@ -69,6 +73,8 @@ class Endpoint:
     updated_at: datetime
     has_secret: bool
     then_schedule_ids: list[uuid.UUID] = field(default_factory=list)
+    overrides: dict[str, Any] | None = None
+    overrides_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,8 @@ class EndpointIn:
     hmac_prefix: str | None = None
     hmac_timestamp_header: str | None = None
     then_schedule_ids: list[uuid.UUID] = field(default_factory=list)
+    overrides: dict[str, Any] | None = None
+    overrides_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -245,6 +253,9 @@ async def create(
         raise ValueError("preset_id: required")
     canonical = filters.EMPTY if data.filters is None else filters.validate(data.type, data.filters)
     targets = check_targets(data.then_schedule_ids)
+    overrides = data.overrides or None  # an empty object is no overrides
+    if overrides is not None and data.overrides_by not in WRITERS:
+        raise ValueError("overrides_by: must be user or agent")
     suffix = credentials.generate_suffix() if data.suffix is None else _check_suffix(data.suffix)
     auth = _auth_config(
         data.auth_mode,
@@ -270,8 +281,9 @@ async def create(
             await cur.execute(
                 "INSERT INTO endpoints (id, suffix, type, preset_id, prompt_template, username, "
                 "password_hash, filters, auth_mode, auth_header, hmac_algorithm, hmac_prefix, "
-                "hmac_timestamp_header, secret_ct, secret_kid, then_schedule_ids) "
-                f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "hmac_timestamp_header, secret_ct, secret_kid, then_schedule_ids, overrides, "
+                "overrides_by) "
+                f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 f"RETURNING {_COLUMNS}",
                 (
                     endpoint_id,
@@ -290,6 +302,8 @@ async def create(
                     secret_ct,
                     kid,
                     targets,
+                    None if overrides is None else Jsonb(overrides),
+                    None if overrides is None else data.overrides_by,
                 ),
             )
             endpoint = await cur.fetchone()
@@ -373,6 +387,12 @@ async def patch(  # noqa: C901, PLR0912, PLR0915
             for name in ("preset_id", "prompt_template"):
                 if name in fields:
                     sets[name] = fields[name]
+            if "overrides" in fields:
+                overrides = fields["overrides"] or None  # null or {} clears
+                if overrides is not None and fields.get("overrides_by") not in WRITERS:
+                    raise ValueError("overrides_by: must be user or agent")
+                sets["overrides"] = None if overrides is None else Jsonb(overrides)
+                sets["overrides_by"] = None if overrides is None else fields["overrides_by"]
             if "then_schedule_ids" in fields:
                 sets["then_schedule_ids"] = check_targets(fields["then_schedule_ids"])
             if "suffix" in fields:
@@ -471,6 +491,8 @@ async def clone(
             hmac_prefix=source.hmac_prefix,
             hmac_timestamp_header=source.hmac_timestamp_header,
             then_schedule_ids=list(source.then_schedule_ids),
+            overrides=source.overrides,
+            overrides_by=source.overrides_by,
         )
         return await create(conn, data, min_password_length=min_password_length, box=box)
 

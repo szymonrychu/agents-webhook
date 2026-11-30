@@ -49,16 +49,18 @@ from typing import TYPE_CHECKING
 from agents_common import runs
 from agents_common.db import listen, transition
 from agents_common.orchestrator import (
+    Entrypoint,
     NotFound,
     OrchestratorClient,
     OrchestratorError,
     OrchestratorUnavailable,
+    OverridesRefused,
     UsageQuotaRefused,
 )
 from agents_common.runtime import advisory_singleton
 
 from agents_webhook import prompt
-from agents_webhook.db import events
+from agents_webhook.db import endpoints, events
 from agents_webhook.schedule_client import ScheduleClient, ScheduleUnavailable
 from agents_webhook.settings import WebhookSettings
 
@@ -293,11 +295,18 @@ class Worker:
             return
         try:
             await runs.dispatch(
-                self.client, store, run_ref(event), text, runs.marker(RUN_KIND, event.id)
+                self.client,
+                store,
+                run_ref(event),
+                text,
+                runs.marker(RUN_KIND, event.id),
+                entrypoint=await self._entrypoint(event),
             )
         except OrchestratorUnavailable as exc:
             self._unavailable(("event", event.id), exc)
         except NotFound as exc:  # dispatch already failed the row
+            log.warning("event %s: failed: %s", event.id, exc)
+        except OverridesRefused as exc:  # dispatch already failed the row; never retried
             log.warning("event %s: failed: %s", event.id, exc)
         except UsageQuotaRefused as exc:
             await self._hold(event, exc)
@@ -308,6 +317,21 @@ class Worker:
             await store.finish(event.id, "failed", exc.code)
         else:
             self._unavailable_logged.pop(("event", event.id), None)
+
+    async def _entrypoint(self, event: events.Event) -> Entrypoint | None:
+        """The overrides of the event's endpoint as it is now (a deleted endpoint has none)."""
+        if event.endpoint_id is None:
+            return None
+        async with self.pool.connection() as conn:
+            endpoint = await endpoints.get(conn, event.endpoint_id)
+        if endpoint is None or not endpoint.overrides or endpoint.overrides_by is None:
+            return None
+        return Entrypoint(
+            "webhook",
+            str(endpoint.id),
+            endpoint.overrides,
+            "agent" if endpoint.overrides_by == "agent" else "user",
+        )
 
     async def _hold(self, event: events.Event, exc: UsageQuotaRefused) -> None:
         """Return a row whose session the usage gate refused to `new`, held until the window
@@ -431,11 +455,11 @@ class Worker:
         self._reuse, self._skip = set(), set()
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT DISTINCT ep.id, ep.preset_id FROM events e "
+                "SELECT DISTINCT ep.id, ep.preset_id, ep.overrides IS NOT NULL FROM events e "
                 "JOIN endpoints ep ON ep.id = e.endpoint_id WHERE e.status = 'new'"
             )
             pending = await cur.fetchall()
-        for endpoint_id, preset_id in pending:
+        for endpoint_id, preset_id, has_overrides in pending:
             try:
                 preset = await self.client.get_preset(preset_id)
             except OrchestratorUnavailable as exc:
@@ -446,7 +470,7 @@ class Worker:
                 log.info("endpoint %s: preset %s: %s", endpoint_id, preset_id, exc)
                 continue
             self._unavailable_logged.pop(("endpoint", endpoint_id), None)
-            if preset.reuse_running_agent:
+            if preset.reuse_running_agent and not has_overrides:
                 self._reuse.add(endpoint_id)
 
     # --- shared -----------------------------------------------------------------------------

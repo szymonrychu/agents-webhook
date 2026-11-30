@@ -8,6 +8,7 @@ Authorization header.
 import ipaddress
 import logging
 from collections.abc import Iterable
+from typing import Literal
 
 import psycopg
 from agents_common.orchestrator import OrchestratorClient
@@ -70,6 +71,7 @@ def _build_app(
     client: OrchestratorClient,
     box: SecretBox,
     schedule: ScheduleClient | None,
+    written_by: Literal["user", "agent"],
 ) -> FastAPI:
     app = FastAPI(
         title="agents-webhook API",
@@ -77,7 +79,7 @@ def _build_app(
         docs_url=None,
         redoc_url=None,
     )
-    app.include_router(build_router(settings, pool, client, box, schedule))
+    app.include_router(build_router(settings, pool, client, box, schedule, written_by))
 
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
@@ -85,7 +87,17 @@ def _build_app(
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
-        first = exc.errors()[0] if exc.errors() else {}
+        errors = exc.errors()
+        smuggled = [
+            ".".join(str(part) for part in e["loc"][e["loc"].index("overrides") + 1 :])
+            for e in errors
+            if e.get("type") == "extra_forbidden" and "overrides" in e["loc"]
+        ]
+        if smuggled:
+            return _error(
+                422, "override_field_not_allowed", f"overrides: not allowed: {', '.join(smuggled)}"
+            )
+        first = errors[0] if errors else {}
         where = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
         if where == "preset_id" and first.get("type") == "value_error":
             return _error(
@@ -129,7 +141,7 @@ def create_api_app(
     schedule: ScheduleClient | None = None,
 ) -> FastAPI:
     """The UI app: reachable only from the allowed source addresses (the SSO sidecar)."""
-    app = _build_app(settings, pool, client, box, schedule)
+    app = _build_app(settings, pool, client, box, schedule, "user")
     app.add_middleware(SourceAllowlist, networks=settings.api_networks())
     return app
 
@@ -144,6 +156,6 @@ def create_admin_app(
     schedule: ScheduleClient | None = None,
 ) -> FastAPI:
     """The same routes for service callers (the orchestrator relay): a bearer token, no SSO."""
-    app = _build_app(settings, pool, client, box, schedule)
+    app = _build_app(settings, pool, client, box, schedule, "agent")
     app.add_middleware(ServiceTokenGate, tokens=tokens)
     return app

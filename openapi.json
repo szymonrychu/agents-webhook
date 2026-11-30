@@ -115,6 +115,33 @@
             "title": "Id",
             "type": "integer"
           },
+          "overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrides"
+          },
+          "overrides_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrides By"
+          },
           "password": {
             "anyOf": [
               {
@@ -207,7 +234,9 @@
           "hmac_timestamp_header",
           "updated_at",
           "has_secret",
-          "then_schedule_ids"
+          "then_schedule_ids",
+          "overrides",
+          "overrides_by"
         ],
         "title": "EndpointCreated",
         "type": "object"
@@ -280,6 +309,16 @@
               }
             ],
             "title": "Hmac Timestamp Header"
+          },
+          "overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "password": {
             "anyOf": [
@@ -425,6 +464,16 @@
               }
             ],
             "title": "Hmac Timestamp Header"
+          },
+          "overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "preset_id": {
             "anyOf": [
@@ -574,6 +623,33 @@
             "title": "Id",
             "type": "integer"
           },
+          "overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrides"
+          },
+          "overrides_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrides By"
+          },
           "preset_id": {
             "title": "Preset Id",
             "type": "string"
@@ -644,7 +720,9 @@
           "hmac_timestamp_header",
           "updated_at",
           "has_secret",
-          "then_schedule_ids"
+          "then_schedule_ids",
+          "overrides",
+          "overrides_by"
         ],
         "title": "EndpointView",
         "type": "object"
@@ -1459,6 +1537,41 @@
         "title": "PreviewOut",
         "type": "object"
       },
+      "Resources": {
+        "additionalProperties": false,
+        "properties": {
+          "limits": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "propertyNames": {
+              "enum": [
+                "cpu",
+                "memory"
+              ]
+            },
+            "title": "Limits",
+            "type": "object"
+          },
+          "requests": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "propertyNames": {
+              "enum": [
+                "cpu",
+                "memory"
+              ]
+            },
+            "title": "Requests",
+            "type": "object"
+          }
+        },
+        "title": "Resources",
+        "type": "object"
+      },
       "RotateIn": {
         "properties": {
           "password": {
@@ -1485,6 +1598,148 @@
           }
         },
         "title": "RotateIn",
+        "type": "object"
+      },
+      "SessionOverrides": {
+        "additionalProperties": false,
+        "description": "The session fields an endpoint may set over its preset for a new session (S-128); every\nother key is refused (422 `override_field_not_allowed`). A field left out or null inherits;\n`usage_quota` and `resources` replace the preset's object whole. The orchestrator stays the\nauthority on values and ceilings.",
+        "properties": {
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
+          "max_replicas": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Replicas"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "replicas": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replicas"
+          },
+          "resources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Resources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Prompt"
+          },
+          "start_prompt_append": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Prompt Append"
+          },
+          "usage_quota": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageQuota"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SessionOverrides",
+        "type": "object"
+      },
+      "UsageQuota": {
+        "additionalProperties": false,
+        "properties": {
+          "five_hour_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Five Hour Pct"
+          },
+          "seven_day_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seven Day Pct"
+          },
+          "seven_day_soft_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seven Day Soft Pct"
+          }
+        },
+        "title": "UsageQuota",
         "type": "object"
       },
       "ValidationError": {

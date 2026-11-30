@@ -41,6 +41,43 @@ def _preset_is_uuid(value: str) -> str:
     return value
 
 
+class UsageQuota(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    five_hour_pct: int | None = Field(default=None, ge=1, le=100)
+    seven_day_pct: int | None = Field(default=None, ge=1, le=100)
+    seven_day_soft_pct: int | None = Field(default=None, ge=1, le=100)
+
+
+class Resources(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    requests: dict[Literal["cpu", "memory"], str] = {}
+    limits: dict[Literal["cpu", "memory"], str] = {}
+
+
+class SessionOverrides(BaseModel):
+    """The session fields an endpoint may set over its preset for a new session (S-128); every
+    other key is refused (422 `override_field_not_allowed`). A field left out or null inherits;
+    `usage_quota` and `resources` replace the preset's object whole. The orchestrator stays the
+    authority on values and ceilings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    replicas: int | None = Field(default=None, ge=1)
+    max_replicas: int | None = Field(default=None, ge=1)
+    start_prompt: str | None = None
+    start_prompt_append: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    usage_quota: UsageQuota | None = None
+    resources: Resources | None = None
+
+    def stored(self) -> dict[str, Any] | None:
+        """The keys that are set; None when nothing is (an empty object is no overrides)."""
+        return self.model_dump(exclude_none=True) or None
+
+
 class EndpointIn(BaseModel):
     """`username` and `password` are for basic mode; the other modes get a generated secret."""
 
@@ -57,6 +94,7 @@ class EndpointIn(BaseModel):
     hmac_prefix: str | None = None
     hmac_timestamp_header: str | None = None
     then_schedule_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+    overrides: SessionOverrides | None = None
 
     _preset = field_validator("preset_id")(_preset_is_uuid)
     _unique = field_validator("then_schedule_ids")(_no_duplicates)
@@ -83,6 +121,8 @@ class EndpointPatch(BaseModel):
     hmac_timestamp_header: str | None = None
     then_schedule_ids: list[uuid.UUID] | None = Field(default=None, max_length=10)
     """Chain targets: null leaves them unchanged, an empty list clears them."""
+    overrides: SessionOverrides | None = None
+    """Omitted keeps the stored overrides, null or an empty object clears them."""
 
     _unique = field_validator("then_schedule_ids")(_no_duplicates)
 
@@ -128,6 +168,8 @@ class EndpointView(BaseModel):
     updated_at: datetime
     has_secret: bool
     then_schedule_ids: list[uuid.UUID]
+    overrides: dict[str, Any] | None
+    overrides_by: Literal["user", "agent"] | None
 
 
 class EndpointCreated(EndpointView):
