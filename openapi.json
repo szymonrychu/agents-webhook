@@ -1537,36 +1537,45 @@
         "title": "PreviewOut",
         "type": "object"
       },
+      "ResourceList": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory"
+          }
+        },
+        "title": "ResourceList",
+        "type": "object"
+      },
       "Resources": {
         "additionalProperties": false,
         "properties": {
           "limits": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "default": {},
-            "propertyNames": {
-              "enum": [
-                "cpu",
-                "memory"
-              ]
-            },
-            "title": "Limits",
-            "type": "object"
+            "$ref": "#/components/schemas/ResourceList",
+            "default": {}
           },
           "requests": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "default": {},
-            "propertyNames": {
-              "enum": [
-                "cpu",
-                "memory"
-              ]
-            },
-            "title": "Requests",
-            "type": "object"
+            "$ref": "#/components/schemas/ResourceList",
+            "default": {}
           }
         },
         "title": "Resources",

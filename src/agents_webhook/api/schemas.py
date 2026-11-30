@@ -49,11 +49,18 @@ class UsageQuota(BaseModel):
     seven_day_soft_pct: int | None = Field(default=None, ge=1, le=100)
 
 
+class ResourceList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cpu: str | None = None
+    memory: str | None = None
+
+
 class Resources(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    requests: dict[Literal["cpu", "memory"], str] = {}
-    limits: dict[Literal["cpu", "memory"], str] = {}
+    requests: ResourceList = ResourceList()
+    limits: ResourceList = ResourceList()
 
 
 class SessionOverrides(BaseModel):

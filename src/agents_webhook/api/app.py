@@ -93,7 +93,7 @@ def _build_app(
             for e in errors
             if e.get("type") == "extra_forbidden" and "overrides" in e["loc"]
         ]
-        if smuggled:
+        if errors and len(smuggled) == len(errors):  # only when every error is such a key
             return _error(
                 422, "override_field_not_allowed", f"overrides: not allowed: {', '.join(smuggled)}"
             )
@@ -103,7 +103,13 @@ def _build_app(
             return _error(
                 422, "unknown_preset", f"preset_id: {first['msg'].removeprefix('Value error, ')}"
             )
-        return _error(422, "invalid_request", f"{where}: {first.get('msg', 'invalid request')}")
+        message = (
+            "; ".join(
+                f"{'.'.join(str(p) for p in e['loc'] if p != 'body')}: {e['msg']}" for e in errors
+            )
+            or "invalid request"
+        )
+        return _error(422, "invalid_request", message)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(request: Request, exc: StarletteHTTPException) -> JSONResponse:

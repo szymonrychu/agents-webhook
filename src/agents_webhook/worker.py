@@ -60,7 +60,7 @@ from agents_common.orchestrator import (
 from agents_common.runtime import advisory_singleton
 
 from agents_webhook import prompt
-from agents_webhook.db import endpoints, events
+from agents_webhook.db import events
 from agents_webhook.schedule_client import ScheduleClient, ScheduleUnavailable
 from agents_webhook.settings import WebhookSettings
 
@@ -168,6 +168,7 @@ class Worker:
         # not be read (their claimed rows are held and released at the end of the tick).
         self._reuse: set[int] = set()
         self._skip: set[int] = set()
+        self._entrypoints: dict[int, Entrypoint] = {}
 
     async def tick(self) -> None:
         await self._read_presets()
@@ -300,7 +301,10 @@ class Worker:
                 run_ref(event),
                 text,
                 runs.marker(RUN_KIND, event.id),
-                entrypoint=await self._entrypoint(event),
+                # only a new session takes the overrides; a resumed one already has its session
+                entrypoint=self._entrypoints.get(event.endpoint_id)
+                if event.session_id is None
+                else None,
             )
         except OrchestratorUnavailable as exc:
             self._unavailable(("event", event.id), exc)
@@ -317,21 +321,6 @@ class Worker:
             await store.finish(event.id, "failed", exc.code)
         else:
             self._unavailable_logged.pop(("event", event.id), None)
-
-    async def _entrypoint(self, event: events.Event) -> Entrypoint | None:
-        """The overrides of the event's endpoint as it is now (a deleted endpoint has none)."""
-        if event.endpoint_id is None:
-            return None
-        async with self.pool.connection() as conn:
-            endpoint = await endpoints.get(conn, event.endpoint_id)
-        if endpoint is None or not endpoint.overrides or endpoint.overrides_by is None:
-            return None
-        return Entrypoint(
-            "webhook",
-            str(endpoint.id),
-            endpoint.overrides,
-            "agent" if endpoint.overrides_by == "agent" else "user",
-        )
 
     async def _hold(self, event: events.Event, exc: UsageQuotaRefused) -> None:
         """Return a row whose session the usage gate refused to `new`, held until the window
@@ -451,15 +440,25 @@ class Worker:
 
     async def _read_presets(self) -> None:
         """Read each preset of the endpoints with `new` rows once: which opt in to reuse, and
-        which could not be read (orchestrator unavailable)."""
+        which could not be read (orchestrator unavailable). Also read the endpoints' overrides
+        once: this view serves both the reuse exclusion (an endpoint with overrides never
+        reuses a running agent) and the entrypoint of a new session, so they cannot disagree."""
         self._reuse, self._skip = set(), set()
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT DISTINCT ep.id, ep.preset_id, ep.overrides IS NOT NULL FROM events e "
+                "SELECT id, overrides, overrides_by FROM endpoints WHERE overrides IS NOT NULL"
+            )
+            self._entrypoints = {
+                id: Entrypoint("webhook", str(id), overrides, by)
+                for id, overrides, by in await cur.fetchall()
+            }
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT DISTINCT ep.id, ep.preset_id FROM events e "
                 "JOIN endpoints ep ON ep.id = e.endpoint_id WHERE e.status = 'new'"
             )
             pending = await cur.fetchall()
-        for endpoint_id, preset_id, has_overrides in pending:
+        for endpoint_id, preset_id in pending:
             try:
                 preset = await self.client.get_preset(preset_id)
             except OrchestratorUnavailable as exc:
@@ -470,7 +469,7 @@ class Worker:
                 log.info("endpoint %s: preset %s: %s", endpoint_id, preset_id, exc)
                 continue
             self._unavailable_logged.pop(("endpoint", endpoint_id), None)
-            if preset.reuse_running_agent and not has_overrides:
+            if preset.reuse_running_agent and endpoint_id not in self._entrypoints:
                 self._reuse.add(endpoint_id)
 
     # --- shared -----------------------------------------------------------------------------

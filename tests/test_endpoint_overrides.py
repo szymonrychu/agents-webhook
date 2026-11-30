@@ -113,6 +113,7 @@ async def test_empty_overrides_store_nothing_and_skip_the_check(user, preset, fa
         ({"image": "x:1", "env": {}}, "image"),
         ({"usage_quota": {"five_hour_pct": 5, "evil": 1}}, "usage_quota.evil"),
         ({"resources": {"requests": {"cpu": "1"}, "volumes": []}}, "resources.volumes"),
+        ({"resources": {"requests": {"cpu": "1", "gpu": "1"}}}, "resources.requests.gpu"),
     ],
 )
 async def test_core_and_unknown_keys_are_refused_not_dropped(
@@ -193,15 +194,65 @@ async def test_patch_to_a_new_preset_rechecks_the_stored_overrides_as_their_writ
     assert fake.override_checks == [{"overrides": {"replicas": 2}, "written_by": "agent"}]
 
 
-async def test_clone_copies_overrides_and_their_writer_and_rechecks_them(user, agent, preset, fake):
-    id = (await create(agent, preset, AGENT, overrides={"model": "opus"})).json()["id"]
+async def test_agent_cannot_carry_user_overrides_onto_another_preset(user, agent, preset, fake):
+    id = (await create(user, preset, overrides={"replicas": 2})).json()["id"]
+    other = str(fake.add_preset("other").id)
     fake.override_checks.clear()
-    cloned = (await user.post(f"{P}/endpoints/{id}/clone")).json()
+    fake.refuse_overrides(403, "override_not_tighter", ["replicas"])  # the agent ceilings
+    resp = await agent.patch(f"{P}/endpoints/{id}", json={"preset_id": other}, headers=AGENT)
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "override_not_tighter"
+    assert fake.override_checks == [{"overrides": {"replicas": 2}, "written_by": "agent"}]
+
+    fake.accept_overrides()
+    moved = (
+        await agent.patch(f"{P}/endpoints/{id}", json={"preset_id": other}, headers=AGENT)
+    ).json()
+    assert (moved["preset_id"], moved["overrides_by"]) == (other, "agent")
+
+
+@pytest.mark.parametrize("new_preset", [False, True])
+async def test_clone_checks_the_overrides_as_the_caller_and_stamps_them(
+    new_preset, user, agent, preset, fake
+):
+    id = (await create(user, preset, overrides={"model": "opus"})).json()["id"]
+    body = {"preset_id": str(fake.add_preset("other").id)} if new_preset else None
+    fake.override_checks.clear()
+    cloned = (await agent.post(f"{P}/endpoints/{id}/clone", json=body, headers=AGENT)).json()
     assert (cloned["overrides"], cloned["overrides_by"]) == ({"model": "opus"}, "agent")
     assert fake.override_checks == [{"overrides": {"model": "opus"}, "written_by": "agent"}]
 
     fake.refuse_overrides(403, "override_not_tighter", [])
-    assert (await user.post(f"{P}/endpoints/{id}/clone")).status_code == 403
+    refused = await agent.post(f"{P}/endpoints/{id}/clone", json=body, headers=AGENT)
+    assert refused.status_code == 403
+
+
+async def test_a_change_between_the_check_and_the_write_is_a_conflict(
+    user, preset, fake, orch, conn, monkeypatch
+):
+    id = (await create(user, preset, overrides={"model": "opus"})).json()["id"]
+    other = str(fake.add_preset("other").id)
+    check = orch.check_overrides
+
+    async def racing(*args, **kwargs):
+        await check(*args, **kwargs)
+        await conn.execute(
+            'UPDATE endpoints SET overrides = \'{"model": "x"}\' WHERE id = %s', (id,)
+        )
+
+    monkeypatch.setattr(orch, "check_overrides", racing)
+    resp = await user.patch(f"{P}/endpoints/{id}", json={"preset_id": other})
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "conflict"
+    assert (await endpoints.get(conn, id)).preset_id == preset
+
+
+async def test_one_invalid_field_beside_an_extra_key_is_a_plain_invalid_request(user, preset):
+    resp = await create(user, preset, overrides={"wrapper": 1, "replicas": 0})
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "invalid_request"
+    assert "wrapper" in resp.json()["error"]["message"]
+    assert "replicas" in resp.json()["error"]["message"]
 
 
 # --- worker ---------------------------------------------------------------------------------

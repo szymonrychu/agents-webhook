@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 from psycopg.rows import class_row
@@ -74,7 +74,7 @@ class Endpoint:
     has_secret: bool
     then_schedule_ids: list[uuid.UUID] = field(default_factory=list)
     overrides: dict[str, Any] | None = None
-    overrides_by: str | None = None
+    overrides_by: Literal["user", "agent"] | None = None
 
 
 @dataclass(frozen=True)
@@ -126,12 +126,24 @@ class _Auth:
     timestamp_header: str | None = None
 
 
+class Stale(Exception):
+    """The endpoint's preset or overrides changed since the caller checked them."""
+
+
 class SuffixTaken(Exception):
     """Another endpoint already has this suffix."""
 
     def __init__(self, suffix: str) -> None:
         super().__init__(f"suffix: already taken: {suffix!r}")
         self.suffix = suffix
+
+
+def _check_fresh(current: Endpoint, expect: Endpoint | None) -> None:
+    if expect is not None and (
+        (current.preset_id, current.overrides, current.overrides_by)
+        != (expect.preset_id, expect.overrides, expect.overrides_by)
+    ):
+        raise Stale
 
 
 def _check_suffix(suffix: str) -> str:
@@ -359,13 +371,16 @@ async def patch(  # noqa: C901, PLR0912, PLR0915
     *,
     min_password_length: int,
     box: SecretBox,
+    expect: Endpoint | None = None,
 ) -> Patched | None:
     """Change the given fields of an endpoint in one transaction; None if it does not exist.
 
     `fields` holds only what the caller sent (None clears a nullable field). `type` and any
     secret are not editable (ValueError). Changing `auth_mode` starts that mode's config from
     the given fields alone and issues new credentials, returned in `Patched.credentials`;
-    without a mode change the credentials are untouched. Raises ValueError or SuffixTaken.
+    without a mode change the credentials are untouched. `expect` is the row the caller
+    checked its overrides against: Stale when its preset or overrides changed since. Raises
+    ValueError, SuffixTaken or Stale.
     """
     for name in fields:
         if name not in PATCHABLE:
@@ -382,6 +397,7 @@ async def patch(  # noqa: C901, PLR0912, PLR0915
             current = await cur.fetchone()
             if current is None:
                 return None
+            _check_fresh(current, expect)
             sets: dict[str, Any] = {}
             creds: Credentials | None = None
             for name in ("preset_id", "prompt_template"):
@@ -467,18 +483,25 @@ async def clone(
     *,
     suffix: str | None = None,
     preset_id: str | None = None,
+    overrides_by: Literal["user", "agent"],
+    expect: Endpoint | None = None,
     min_password_length: int,
     box: SecretBox,
 ) -> tuple[Endpoint, Credentials] | None:
     """Copy an endpoint's configuration into a new endpoint; None if the source is missing.
 
     The copy gets a new id, a new random suffix (or `suffix`) and freshly generated
-    credentials; no hash, ciphertext or username is copied.
+    credentials; no hash, ciphertext or username is copied. The copy's overrides are stamped
+    with `overrides_by`, the caller who cloned them, never the source's writer. Stale when the
+    source's preset or overrides differ from `expect`.
     """
     async with conn.transaction():
-        source = await get(conn, id)
+        cur = conn.cursor(row_factory=class_row(Endpoint))
+        await cur.execute(f"SELECT {_COLUMNS} FROM endpoints WHERE id = %s FOR UPDATE", (id,))
+        source = await cur.fetchone()
         if source is None:
             return None
+        _check_fresh(source, expect)
         data = EndpointIn(
             type=source.type,
             preset_id=preset_id or source.preset_id,
@@ -492,7 +515,7 @@ async def clone(
             hmac_timestamp_header=source.hmac_timestamp_header,
             then_schedule_ids=list(source.then_schedule_ids),
             overrides=source.overrides,
-            overrides_by=source.overrides_by,
+            overrides_by=overrides_by,
         )
         return await create(conn, data, min_password_length=min_password_length, box=box)
 
