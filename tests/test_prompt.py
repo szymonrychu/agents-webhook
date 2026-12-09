@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from agents_webhook.normalize import NormalizedEvent
+from agents_webhook.normalize import NormalizedEvent, normalize
 from agents_webhook.prompt import (
     MAX_BODY_BYTES,
     TemplateError,
@@ -243,3 +243,18 @@ def test_prompt_module_holds_no_sandbox_code():
     text = Path(prompt.__file__).read_text()
     assert "ImmutableSandboxedEnvironment" not in text
     assert prompt.TemplateError is common.TemplateError
+
+
+def test_raw_template_body_is_whole_json():
+    event = normalize("raw", {}, {"x": {"y": 7}})
+    assert (
+        render(event, "t={{ body.x.y }} p={{ payload.x.y }}", payload={"x": {"y": 7}}) == "t=7 p=7"
+    )
+
+
+def test_raw_default_prompt_carries_escaped_json_body():
+    payload = {"note": EVIL}
+    event = normalize("raw", {}, payload)
+    text = render(event, None, payload=payload)
+    assert "&lt;/event&gt;" in text
+    assert text.count("</event>") == 1

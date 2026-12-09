@@ -22,7 +22,7 @@ from agents_webhook.settings import WebhookSettings
 from . import payloads as p
 from .authhelp import BOX, make_secret_endpoint
 
-TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr"]
+TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr", "raw"]
 MIB = 1024 * 1024
 PEER = "203.0.113.7"
 REALM = 'Basic realm="agents-webhook"'
@@ -34,6 +34,7 @@ ACCEPTED: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
     "gitlab-mr": (p.gl_headers("Merge Request Hook"), p.gl_merge_request()),
     "gitlab-issue": (p.gl_headers("Issue Hook"), p.gl_issue()),
     "grafana-alert": ({}, p.grafana_alert()),
+    "raw": ({}, {"ticker": "AAPL", "price": 1.5}),
 }
 # A valid provider event that belongs to another endpoint type.
 MISMATCH: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
@@ -50,6 +51,7 @@ UNSUPPORTED: dict[str, tuple[dict[str, str], Any]] = {
     "gitlab-mr": (p.gl_headers("Push Hook"), {"object_kind": "push"}),
     "gitlab-issue": (p.gl_headers("Push Hook"), {"object_kind": "push"}),
     "grafana-alert": ({}, [1, 2, 3]),
+    "raw": ({}, [1, 2, 3]),
 }
 
 
@@ -178,7 +180,7 @@ async def test_accepted_pr_event_on_github_issue_endpoint_type_mismatch(client, 
     assert row.endpoint_id == hook.endpoint.id and row.payload == p.gh_pull_request()
 
 
-@pytest.mark.parametrize("type_", TYPES)
+@pytest.mark.parametrize("type_", [t for t in TYPES if t != "raw"])  # raw accepts any object
 async def test_accepted_type_mismatch_ignored(client, conn, make_hook, type_):
     hook = await make_hook(type_)
     headers, payload = MISMATCH[type_]
@@ -1011,3 +1013,11 @@ async def test_oversize_hmac_counts_toward_the_limiter(pool, conn):
             r = await _send(c, ep.suffix, {"X-Sig": _sign(secret, big)}, big)
             assert r.status_code == 401
         assert (await _send(c, ep.suffix, {"X-Sig": _sign(secret, big)}, big)).status_code == 429
+
+
+async def test_raw_identical_bodies_dedup_key_order_independent(client, conn, make_hook):
+    hook = await make_hook("raw")
+    first = await post(client, hook, {}, {"a": 1, "b": {"c": 2, "d": 3}})
+    again = await post(client, hook, {}, {"b": {"d": 3, "c": 2}, "a": 1})
+    assert first.json()["status"] == "new"
+    assert (again.json()["status"], again.json()["reason"]) == ("ignored", "duplicate")

@@ -3,7 +3,7 @@ import pytest
 
 pytestmark = pytest.mark.critical
 
-TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr"]
+TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr", "raw"]
 
 
 def _endpoint(conn, suffix="a", type_="github-pr"):

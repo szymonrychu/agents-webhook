@@ -13,7 +13,7 @@ from agents_webhook.secrets_box import SecretBoxError
 
 from .authhelp import BOX, authenticate
 
-TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr"]
+TYPES = ["grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr", "raw"]
 MIN = 16
 URLSAFE = re.compile(r"^[A-Za-z0-9_-]+$")
 

@@ -81,6 +81,7 @@ def test_fields_per_type():
         "github-pr": forge + branches,
         "gitlab-mr": forge + branches,
         "grafana-alert": ("labels", "title", "body"),
+        "raw": (),
     }
     assert MATCHES == ("equals", "regex")
     assert EMPTY == {"allow": [], "deny": []}

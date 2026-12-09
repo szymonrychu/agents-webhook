@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from agents_webhook import credentials, filters
 from agents_webhook.secrets_box import SecretBox
 
-TYPES = ("grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr")
+TYPES = ("grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr", "raw")
 SUFFIX_RE = re.compile(r"[A-Za-z0-9._~-]{1,128}")
 USERNAME_MAX = 64
 AUTH_MODES = ("basic", "header", "bearer", "hmac")

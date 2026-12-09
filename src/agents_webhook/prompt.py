@@ -74,6 +74,8 @@ def _default(event: NormalizedEvent) -> str:
 def _context(event: NormalizedEvent, payload: dict[str, Any] | None) -> dict[str, Any]:
     context = asdict(event)
     context.update(event=_block(event), payload=payload if payload is not None else {})
+    if event.type == "raw":
+        context["body"] = context["payload"]
     return context
 
 

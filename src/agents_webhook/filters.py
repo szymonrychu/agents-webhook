@@ -40,6 +40,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "gitlab-issue": _FORGE,
     "gitlab-mr": _FORGE + _BRANCHES,
     "grafana-alert": ("labels", "title", "body"),
+    "raw": (),
 }
 MATCHES = ("equals", "regex")
 EMPTY = {"allow": [], "deny": []}

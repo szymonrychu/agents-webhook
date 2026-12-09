@@ -26,6 +26,7 @@ def test_endpoint_types():
         "gitlab-mr",
         "github-issue",
         "github-pr",
+        "raw",
     }
 
 
