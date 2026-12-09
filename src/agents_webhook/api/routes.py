@@ -37,6 +37,7 @@ _PREVIEW_HEADERS = {
     "gitlab-mr": {"X-Gitlab-Event": "Merge Request Hook"},
     "gitlab-issue": {"X-Gitlab-Event": "Issue Hook"},
     "grafana-alert": {},
+    "raw": {},
 }
 
 

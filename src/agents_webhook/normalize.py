@@ -13,7 +13,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-ENDPOINT_TYPES = ("grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr")
+ENDPOINT_TYPES = ("grafana-alert", "gitlab-issue", "gitlab-mr", "github-issue", "github-pr", "raw")
 
 # Actions that start or continue work; anything else is `action_ignored`.
 _HANDLED_ACTIONS = {
@@ -260,11 +260,35 @@ def _grafana(headers: Mapping[str, str], payload: dict[str, Any]) -> NormalizedE
     )
 
 
+def _raw(payload: dict[str, Any]) -> NormalizedEvent:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return NormalizedEvent(
+        type="raw",
+        source="raw",
+        kind="raw",
+        action="received",
+        repo=None,
+        number=None,
+        title="raw webhook",
+        body="",
+        comment_body=None,
+        url=None,
+        author=None,
+        actor=None,
+        labels=[],
+        delivery_id=None,
+        dedup_key=f"raw/{hashlib.sha256(canonical.encode()).hexdigest()}",
+        priority=0,
+    )
+
+
 def normalize(endpoint_type: str, headers: Mapping[str, str], payload: Any) -> NormalizedEvent:
     if endpoint_type not in ENDPOINT_TYPES:
         raise ValueError(f"unknown endpoint type {endpoint_type!r}")
     if not isinstance(payload, dict):
         raise Unsupported("payload is not a JSON object")
+    if endpoint_type == "raw":
+        return _raw(payload)
     provider = endpoint_type.split("-")[0]
     if provider == "grafana":
         return _grafana(headers, payload)
@@ -280,8 +304,8 @@ def classify(event: NormalizedEvent, *, bot_logins: Collection[str]) -> str | No
     """The built-in ignore reason for a normalised event, or None when it should run."""
     if event.actor and event.actor in bot_logins:
         return "self_event"
-    if event.kind == "alert":
-        return None if event.action == "firing" else "resolved"
+    if event.kind in ("raw", "alert"):
+        return "resolved" if event.kind == "alert" and event.action != "firing" else None
     if event.action not in _HANDLED_ACTIONS[event.kind]:
         return "action_ignored"
     if event.action == "edited" and event.changed == ("title",):
