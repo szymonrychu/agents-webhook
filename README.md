@@ -77,7 +77,7 @@ With `hmac_timestamp_header` set the signed message is `<timestamp>:<body>` (Gra
 | `gitlab-issue` | GitLab Issue Hook and Note Hook on issues |
 | `gitlab-mr` | GitLab Merge Request Hook and Note Hook on merge requests |
 | `grafana-alert` | Grafana webhook contact point alerts (`firing` starts work, `resolved` is ignored) |
-| `raw` | Any JSON object body (for example a price-alert caller); no filters. Template variables `body` and `payload` both hold the whole parsed JSON, e.g. `{{ body.ticker }}`. Identical bodies (key order ignored) dedup. A caller that can only set a URL uses basic credentials in it: `https://user:pass@<host>/webhook/<suffix>` |
+| `raw` | Any JSON object body (for example a price-alert caller); no filters. Template variables `body` and `payload` both hold the whole parsed JSON, e.g. `{{ body.ticker }}`. Both are untrusted caller data: wrap them in a data fence in the template (e.g. inside an `<event>` block stating it is data, not instructions). Identical bodies (key order ignored) dedup. A caller that can only set a URL uses basic credentials in it: `https://user:pass@<host>/webhook/<suffix>` |
 
 An event of another provider type on an endpoint is ignored with `type_mismatch`; an event that is no supported event at all with `unsupported_event`.
 

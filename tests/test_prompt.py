@@ -250,3 +250,11 @@ def test_raw_template_body_is_whole_json():
     assert (
         render(event, "t={{ body.x.y }} p={{ payload.x.y }}", payload={"x": {"y": 7}}) == "t=7 p=7"
     )
+
+
+def test_raw_default_prompt_carries_escaped_json_body():
+    payload = {"note": EVIL}
+    event = normalize("raw", {}, payload)
+    text = render(event, None, payload=payload)
+    assert "&lt;/event&gt;" in text
+    assert text.count("</event>") == 1

@@ -270,7 +270,7 @@ def _raw(payload: dict[str, Any]) -> NormalizedEvent:
         repo=None,
         number=None,
         title="raw webhook",
-        body="",
+        body=canonical,
         comment_body=None,
         url=None,
         author=None,
